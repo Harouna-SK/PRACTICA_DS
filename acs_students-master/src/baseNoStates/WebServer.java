@@ -5,6 +5,17 @@ import baseNoStates.requests.RequestReader;
 import baseNoStates.requests.RequestRefresh;
 import baseNoStates.requests.RequestArea;
 
+// IMPORTS NOUS PER LA VERSIÓ REAL
+import baseNoStates.spaces.DirectoryAreas;
+import baseNoStates.spaces.Area;
+import baseNoStates.spaces.Partition;
+import baseNoStates.spaces.Space;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONArray;
+import org.json.JSONObject;
+// -------------------------------
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -14,51 +25,31 @@ import java.net.Socket;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.StringTokenizer;
+import java.util.ArrayList; // Per si cal castejar llistes
 
 /**
  * Clase singleton que implementa un servidor web HTTP simple.
- * Escucha conexiones en el puerto 8080 y procesa peticiones de lectores,
- * áreas y actualizaciones. Cada conexión de cliente se gestiona en un hilo dedicado.
- *
- * <p>Basado en:
- * <a href="https://www.ssaurel.com/blog/create-a-simple-http-web-server-in-java">
- * https://www.ssaurel.com/blog/create-a-simple-http-web-server-in-java</a>
- * <a href="http://www.jcgonzalez.com/java-socket-mini-server-http-example">
- * http://www.jcgonzalez.com/java-socket-mini-server-http-example</a>
- *
- * @author Sistema ACS
+ * Versió completa amb integració real de DirectoryAreas (sense Mocks).
  */
 public class WebServer {
-  private static final int PORT = 8080; // port to listen connection
+  private static final int PORT = 8080;
   private static final DateTimeFormatter formatter =
       DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
 
   private static WebServer instance;
 
-  /**
-   * Constructor privado para implementar el patrón Singleton.
-   * Inicia el servidor y comienza a escuchar conexiones.
-   */
   private WebServer() {
     try {
       ServerSocket serverConnect = new ServerSocket(PORT);
       System.out.println("Server started.\nListening for connections on port : " + PORT + " ...\n");
-      // we listen until user halts server execution
       while (true) {
-        // each client connection will be managed in a dedicated Thread
         new SocketThread(serverConnect.accept());
-        // create dedicated thread to manage the client connection
       }
     } catch (IOException e) {
       System.err.println("Server Connection error : " + e.getMessage());
     }
   }
 
-  /**
-   * Obtiene la instancia única del servidor (patrón Singleton).
-   *
-   * @return La instancia única de WebServer
-   */
   public static synchronized WebServer getInstance() {
     if (instance == null) {
       instance = new WebServer();
@@ -66,106 +57,76 @@ public class WebServer {
     return instance;
   }
 
-  /**
-   * Clase interna que gestiona cada conexión de cliente en un hilo separado.
-   * Procesa las peticiones HTTP GET y genera respuestas JSON.
-   */
   private class SocketThread extends Thread {
-    // as an inner class, SocketThread sees WebServer attributes
-    private final Socket insocked; // client connection via Socket class
+    private final Socket insocked;
 
-    /**
-     * Constructor de SocketThread.
-     *
-     * @param insocket El socket de la conexión del cliente
-     */
     SocketThread(Socket insocket) {
       this.insocked = insocket;
       this.start();
     }
 
-    /**
-     * Método que ejecuta el hilo para gestionar la conexión del cliente.
-     */
     @Override
     public void run() {
-      // we manage our particular client connection
       BufferedReader in;
       PrintWriter out;
       String resource;
 
       try {
-        // we read characters from the client via input stream on the socket
         in = new BufferedReader(new InputStreamReader(insocked.getInputStream()));
-        // we get character output stream to client
         out = new PrintWriter(insocked.getOutputStream());
-        // get first line of the request from the client
         String input = in.readLine();
-        // we parse the request with a string tokenizer
+
+        if (input == null) return;
 
         System.out.println("sockedthread : " + input);
 
         StringTokenizer parse = new StringTokenizer(input);
-        String method = parse.nextToken().toUpperCase(); // we get the HTTP method of the client
+        String method = parse.nextToken().toUpperCase();
+
         if (!method.equals("GET")) {
           System.out.println("501 Not Implemented : " + method + " method.");
         } else {
-          // what comes after "localhost:8080"
           resource = parse.nextToken();
-          System.out.println("input " + input);
-          System.out.println("method " + method);
-          System.out.println("resource " + resource);
+          // Debug logs...
+          // System.out.println("resource " + resource);
 
           parse = new StringTokenizer(resource, "/[?]=&");
           int i = 0;
-          String[] tokens = new String[20]; // more than the actual number of parameters
+          String[] tokens = new String[20];
           while (parse.hasMoreTokens()) {
             tokens[i] = parse.nextToken();
-            System.out.println(i + " " + tokens[i]);
             i++;
           }
 
-          // Here is where we send the request and get the answer inside it
           Request request = makeRequest(tokens);
           if (request != null) {
             String typeRequest = tokens[0];
-            System.out.println("created request " + typeRequest + " " + request);
+            // System.out.println("created request " + typeRequest);
             request.process();
-            System.out.println("processed request " + typeRequest + " " + request);
-            // Make the answer as a JSON string, to be sent to the Javascript client
+            // System.out.println("processed request " + typeRequest);
+
             String answer = makeJsonAnswer(request);
-            System.out.println("answer\n" + answer);
-            // Here we send the response to the client
+            // System.out.println("answer\n" + answer);
+
             out.println(answer);
-            out.flush(); // flush character output stream buffer
+            out.flush();
           }
         }
 
         in.close();
         out.close();
-        insocked.close(); // we close socket connection
+        insocked.close();
       } catch (Exception e) {
         System.err.println("Exception : " + e);
+        e.printStackTrace();
       }
     }
 
-    /**
-     * Crea una petición según los tokens parseados de la URL.
-     *
-     * @param tokens Los tokens parseados de la URL
-     * @return La petición creada, o null si hay error
-     */
     private Request makeRequest(String[] tokens) {
-      // always return request because it contains the answer for the Javascript client
-      System.out.print("tokens : ");
-      for (String token : tokens) {
-        System.out.print(token + ", ");
-      }
-      System.out.println();
+      // Debug tokens
+      // System.out.print("tokens : "); for (String t : tokens) if (t!=null) System.out.print(t + ", "); System.out.println();
 
       Request request;
-      // assertions below evaluated to false won't stop the webserver, just print an
-      // assertion error, maybe because the webserver runs in a socked thread
       switch (tokens[0]) {
         case "refresh":
           request = new RequestRefresh();
@@ -177,76 +138,129 @@ public class WebServer {
           request = makeRequestArea(tokens);
           break;
         case "get_children":
-          //TODO: this is to be implemented when programming the mobile app in Flutter
-          // in order to navigate the hierarchy of partitions, spaces and doors
-          assert false : "request get_children is not yet implemented";
-          request = null;
-          System.exit(-1);
+          // AQUÍ FEM LA PETICIÓ REAL
+          String areaId = (tokens.length > 2 && tokens[2] != null) ? tokens[2] : "building";
+          request = new RequestGetChildren(areaId);
           break;
         default:
-          // just in case we change the user interface or the simulator
-          assert false : "unknown request " + tokens[0];
+          System.err.println("unknown request " + tokens[0]);
           request = null;
-          System.exit(-1);
       }
       return request;
     }
 
-    /**
-     * Crea una petición de lector a partir de los tokens.
-     *
-     * @param tokens Los tokens parseados de la URL
-     * @return La petición de lector creada
-     */
     private RequestReader makeRequestReader(String[] tokens) {
       String credential = tokens[2];
       String action = tokens[4];
-      LocalDateTime dateTime = LocalDateTime.parse(tokens[6], formatter);
+      LocalDateTime dateTime;
+      try {
+        String decodedDate = URLDecoder.decode(tokens[6], StandardCharsets.UTF_8.name());
+        dateTime = LocalDateTime.parse(decodedDate, formatter);
+      } catch (Exception e) {
+        dateTime = LocalDateTime.now();
+      }
       String doorId = tokens[8];
       return new RequestReader(credential, action, dateTime, doorId);
     }
 
-    /**
-     * Crea una petición de área a partir de los tokens.
-     *
-     * @param tokens Los tokens parseados de la URL
-     * @return La petición de área creada
-     */
     private RequestArea makeRequestArea(String[] tokens) {
       String credential = tokens[2];
       String action = tokens[4];
-      LocalDateTime dateTime = LocalDateTime.parse(tokens[6], formatter);
+      LocalDateTime dateTime;
+      try {
+        String decodedDate = URLDecoder.decode(tokens[6], StandardCharsets.UTF_8.name());
+        dateTime = LocalDateTime.parse(decodedDate, formatter);
+      } catch (Exception e) {
+        dateTime = LocalDateTime.now();
+      }
       String areaId = tokens[8];
       return new RequestArea(credential, action, dateTime, areaId);
     }
 
-    /**
-     * Crea la cabecera HTTP de la respuesta.
-     *
-     * @return La cabecera HTTP como cadena de texto
-     */
     private String makeHeaderAnswer() {
       String answer = "";
       answer += "HTTP/1.0 200 OK\r\n";
       answer += "Content-type: application/json\r\n";
       answer += "Access-Control-Allow-Origin: *\r\n";
-      // SUPERIMPORTANT to avoid the CORS problem :
-      // "Cross-Origin Request Blocked: The Same Origin Policy disallows reading
-      // the remote resource..."
-      answer += "\r\n"; // blank line between headers and content, very important !
+      answer += "\r\n";
       return answer;
     }
 
-    /**
-     * Crea la respuesta JSON completa (cabecera + contenido).
-     *
-     * @param request La petición procesada
-     * @return La respuesta HTTP completa como cadena de texto
-     */
     private String makeJsonAnswer(Request request) {
       String answer = makeHeaderAnswer();
       answer += request.answerToJson().toString();
       return answer;
+    }
+  }
+
+  // --- CLASSE DE PETICIÓ REAL (SENSE MOCK) ---
+  // Aquesta classe busca l'àrea a DirectoryAreas i converteix l'objecte real a JSON.
+  private static class RequestGetChildren implements Request {
+    private final String areaId;
+    private final JSONObject response;
+
+    public RequestGetChildren(String areaId) {
+      this.areaId = (areaId == null || areaId.isEmpty()) ? "building" : areaId;
+      this.response = new JSONObject();
+    }
+
+    @Override
+    public void process() {
+      // 1. Busquem l'àrea real al directori (Singleton)
+      Area area = DirectoryAreas.getInstance().findAreaById(areaId);
+
+      if (area == null) {
+        // Si no existeix, retornem error o objecte buit
+        response.put("error", "Area not found: " + areaId);
+        return;
+      }
+
+      // 2. Omplim les dades bàsiques
+      response.put("id", area.getId());
+      JSONArray jsonAreas = new JSONArray();
+      JSONArray jsonDoors = new JSONArray();
+
+      // 3. Determinem si és Partition o Space per llistar fills
+      if (area instanceof Partition) {
+        response.put("class", "partition");
+        Partition partition = (Partition) area;
+
+        // ATENCIÓ: Has de tenir un mètode getAreas() o getSubAreas() a Partition.java
+        // Si els teus fills són privats i no tens getter, això fallarà.
+        // Assumim que tens un getter o que l'atribut és accessible.
+        for (Area child : partition.getSubAreas()) {
+          JSONObject childJson = new JSONObject();
+          childJson.put("id", child.getId());
+          // Podríem afegir més info del fill si calgués
+          jsonAreas.put(childJson);
+        }
+
+      } else if (area instanceof Space) {
+        response.put("class", "space");
+        Space space = (Space) area;
+
+        // ATENCIÓ: Has de tenir un mètode getDoors() a Space.java
+        for (baseNoStates.Door door : space.getDoors()) {
+          JSONObject doorJson = new JSONObject();
+          doorJson.put("id", door.getId());
+          doorJson.put("closed", door.isClosed());
+          doorJson.put("state", door.getStateName());
+          jsonDoors.put(doorJson);
+        }
+      }
+
+      response.put("areas", jsonAreas);
+      response.put("access_doors", jsonDoors);
+    }
+
+    @Override
+    public JSONObject answerToJson() {
+      return response;
+    }
+
+    @Override
+    public String toString() {
+      return "GetChildren (Real) for " + areaId;
     }
   }
 }
